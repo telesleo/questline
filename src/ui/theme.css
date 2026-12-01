@@ -1,0 +1,72 @@
+:root {
+  color-scheme: dark;
+  --font-ui: "Segoe UI", system-ui, sans-serif;
+  --font-mono: "Cascadia Mono", Consolas, monospace;
+  --base-background: #0d111a;
+  --base-sidebar: #10151f;
+  --base-surface: #141a26;
+  --base-surface-raised: #1a2130;
+  --base-border: #252d3d;
+  --base-border-strong: #353e53;
+  --text: #f4f4fc;
+  --muted: #a0a9bc;
+  --subtle: #79849c;
+  --accent-text: #090a10;
+  --violet: #b19cff;
+  --mint: #64dfb6;
+  --amber: #f3c27e;
+  --blue: #85b2ff;
+  --ruby: #f2769d;
+  --slate: #a6b6cc;
+  --jade: #77c9ac;
+  --danger: #ff9b9e;
+  --badge-base: #171922;
+  --backdrop: #070911b8;
+  --radius: 14px;
+  --radius-small: 8px;
+  --sidebar-width: 224px;
+  --mobile-nav-height: 64px;
+  --safe-area-bottom: env(safe-area-inset-bottom, 0px);
+  --content-width: 1300px;
+  --shadow-modal: 0 24px 96px #0008;
+  --hour-height: 54px;
+  --time-width: 62px;
+  --calendar-heading-height: 43px;
+}
+
+.app-shell {
+  --accent: var(--tone, var(--violet));
+  --accent-strong: color-mix(in srgb, var(--accent) 78%, var(--base-background));
+  --accent-hover: color-mix(in srgb, var(--accent) 90%, var(--base-background));
+  --background: color-mix(in srgb, var(--accent) 2%, var(--base-background));
+  --sidebar: color-mix(in srgb, var(--accent) 4%, var(--base-sidebar));
+  --surface: color-mix(in srgb, var(--accent) 4%, var(--base-surface));
+  --surface-raised: color-mix(in srgb, var(--accent) 7%, var(--base-surface-raised));
+  --border: color-mix(in srgb, var(--accent) 7%, var(--base-border));
+  --border-strong: color-mix(in srgb, var(--accent) 12%, var(--base-border-strong));
+  --hero-dark: color-mix(in srgb, var(--accent) 7%, var(--base-background));
+  --hero-light: color-mix(in srgb, var(--accent) 20%, var(--base-background));
+  --hero-border: color-mix(in srgb, var(--accent) 28%, var(--base-background));
+  --hero-muted: color-mix(in srgb, var(--accent) 28%, var(--muted));
+  background: var(--background);
+}
+
+.tone-accent { --tone: var(--accent); }
+.tone-violet { --tone: var(--violet); }
+.tone-mint { --tone: var(--mint); }
+.tone-amber { --tone: var(--amber); }
+.tone-blue { --tone: var(--blue); }
+.tone-ruby { --tone: var(--ruby); }
+.tone-slate { --tone: var(--slate); }
+.tone-jade { --tone: var(--jade); }
+
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; background: var(--base-background); color: var(--text); font-family: var(--font-ui); font-size: 14px; }
+button, input, select, textarea { font: inherit; }
+button, a { -webkit-tap-highlight-color: transparent; }
+button { color: inherit; cursor: pointer; }
+button:disabled { opacity: .6; cursor: default; }
+a { color: inherit; text-decoration: none; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+h1, h2, p { margin: 0; }
+svg { flex-shrink: 0; }
