@@ -1,7 +1,7 @@
 import Dexie, { liveQuery, type Table } from 'dexie'
 import type { PlannerRepository } from '../application/planner'
-import { plannerConfig } from '../config/planner'
-import type { PlannerData } from '../domain/planner'
+import { removeLegacyTaskQuantity } from '../domain/legacyTasks'
+import { createEmptyPlannerData, type PlannerData } from '../domain/planner'
 
 const storageKey = 'planner'
 type StoredPlanner = { key: string; data: PlannerData }
@@ -23,17 +23,19 @@ export class DexiePlannerRepository implements PlannerRepository {
       if (tasks.length === stored.data.tasks.length) return
       await records.put({ ...stored, data: { ...stored.data, tasks } })
     })
+    this.database.version(4).stores({ records: 'key' }).upgrade(async transaction => {
+      const records = transaction.table<StoredPlanner, string>('records')
+      const stored = await records.get(storageKey)
+      if (!stored) return
+      const tasks = stored.data.tasks.map(removeLegacyTaskQuantity)
+      await records.put({ ...stored, data: { ...stored.data, tasks } })
+    })
     this.records = this.database.table('records')
     this.ready = this.database.transaction('rw', this.records, async () => {
       if (await this.records.get(storageKey)) return
       await this.records.add({
         key: storageKey,
-        data: {
-          profile: { name: plannerConfig.defaultProfileName },
-          tasks: [],
-          goals: [],
-          blocks: [],
-        },
+        data: createEmptyPlannerData(),
       })
     })
   }

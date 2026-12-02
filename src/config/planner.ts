@@ -12,8 +12,10 @@ export const routineColors = {
 export const plannerConfig = {
   name: 'Questline',
   defaultProfileName: 'Player',
-  xpByDifficulty: { easy: 20, normal: 40, hard: 75 },
+  xpByDifficulty: { easy: 5, normal: 15, hard: 35 },
   goalCompletionXp: 100,
+  habitDayXp: 2,
+  habitSetbackXp: 5,
   challenge: { defaultHp: 30, completionXp: 300, maxHp: 365, historyDays: 42 },
   xpSound: {
     enabled: true,

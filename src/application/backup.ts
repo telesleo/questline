@@ -2,8 +2,9 @@ import { isRecurrence } from '../domain/recurrence'
 import { plannerConfig, routineColors } from '../config/planner'
 import type { Goal, PlannerData, RoutineBlock, Task } from '../domain/planner'
 import type { Challenge } from '../domain/challenge'
+import type { Habit } from '../domain/habits'
 import { isCalendarDate as isDate } from '../domain/dates'
-import { isTaskQuantity } from '../domain/quantity'
+import { removeLegacyTaskQuantity } from '../domain/legacyTasks'
 
 const format = 'questline-backup'
 const version = 1
@@ -28,7 +29,7 @@ export function parseBackup(contents: string): PlannerData {
   if (!isTimestamp(backup.exportedAt) || !isPlannerData(backup.data)) {
     throw new Error('The backup contains invalid or incomplete data.')
   }
-  return backup.data
+  return { ...backup.data, tasks: backup.data.tasks.map(removeLegacyTaskQuantity) }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -53,13 +54,18 @@ function isGoal(value: unknown): value is Goal {
     && (value.completedAt === undefined || isDate(value.completedAt))
 }
 
+function isLegacyTaskQuantity(value: unknown): boolean {
+  return isRecord(value) && isXp(value.target) && value.target >= 1 && value.target <= 1000000
+    && (value.unit === undefined || (typeof value.unit === 'string' && value.unit.length <= 40))
+}
+
 function isTask(value: unknown): value is Task {
   return isRecord(value) && isNonEmptyText(value.id) && isNonEmptyText(value.title)
     && typeof value.difficulty === 'string' && Object.hasOwn(plannerConfig.xpByDifficulty, value.difficulty)
     && typeof value.icon === 'string' && ['music', 'book', 'activity', 'list'].includes(value.icon)
     && (value.startDate === undefined || isDate(value.startDate))
     && (value.recurrence === undefined || isRecurrence(value.recurrence))
-    && (value.quantity === undefined || isTaskQuantity(value.quantity))
+    && (value.quantity === undefined || isLegacyTaskQuantity(value.quantity))
     && (value.quantityProgress === undefined || (value.quantity !== undefined && isRecord(value.quantityProgress)
       && Object.entries(value.quantityProgress).every(([key, batches]) => (key === 'total' || isDate(key))
         && Array.isArray(batches) && batches.every(amount => isXp(amount) && amount > 0)
@@ -72,10 +78,16 @@ function isTask(value: unknown): value is Task {
 
 function isBlock(value: unknown): value is RoutineBlock {
   return isRecord(value) && isNonEmptyText(value.id) && isNonEmptyText(value.title)
-    && isDate(value.date) && isXp(value.start) && isXp(value.end) && value.start < value.end && value.end <= 24
+    && isDate(value.date) && typeof value.start === 'number' && typeof value.end === 'number'
+    && Number.isInteger(value.start * 2) && Number.isInteger(value.end * 2)
+    && value.start >= 0 && value.start < value.end && value.end <= 24
     && typeof value.weekly === 'boolean'
     && typeof value.color === 'string' && Object.hasOwn(routineColors, value.color)
     && (value.exceptions === undefined || (Array.isArray(value.exceptions) && value.exceptions.every(isDate)))
+    && (value.endDate === undefined || (isDate(value.endDate) && value.endDate >= value.date))
+    && (value.sourceId === undefined || isNonEmptyText(value.sourceId))
+    && (value.originalDate === undefined || isDate(value.originalDate))
+    && (value.seriesId === undefined || isNonEmptyText(value.seriesId))
 }
 
 function isChallenge(value: unknown): value is Challenge {
@@ -86,6 +98,15 @@ function isChallenge(value: unknown): value is Challenge {
     && new Set(value.completedDays).size === value.completedDays.length
 }
 
+function isHabit(value: unknown): value is Habit {
+  return isRecord(value) && isNonEmptyText(value.id) && isNonEmptyText(value.title)
+    && (value.description === undefined || (typeof value.description === 'string' && value.description.length <= 280))
+    && isDate(value.startDate) && Array.isArray(value.setbacks)
+    && value.setbacks.every(entry => isRecord(entry) && isDate(entry.date)
+      && entry.date >= (value.startDate as string) && isXp(entry.xp))
+    && new Set(value.setbacks.map(entry => entry.date)).size === value.setbacks.length
+}
+
 function isCollection<T extends { id: string }>(value: unknown, isItem: (item: unknown) => item is T): value is T[] {
   return Array.isArray(value) && value.every(isItem) && new Set(value.map(item => item.id)).size === value.length
 }
@@ -94,4 +115,5 @@ function isPlannerData(value: unknown): value is PlannerData {
   return isRecord(value) && isRecord(value.profile) && isNonEmptyText(value.profile.name)
     && isCollection(value.tasks, isTask) && isCollection(value.goals, isGoal) && isCollection(value.blocks, isBlock)
     && (value.challenges === undefined || isCollection(value.challenges, isChallenge))
+    && (value.habits === undefined || isCollection(value.habits, isHabit))
 }

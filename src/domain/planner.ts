@@ -1,6 +1,7 @@
 import { recurrenceDates, type Recurrence } from './recurrence'
 import { plannerConfig, routineColors } from '../config/planner'
 import { getChallengeProgress, type Challenge } from './challenge'
+import { getHabitProgress, type Habit } from './habits'
 import { addDays, localDate, parseDate } from './dates'
 export { addDays, localDate, parseDate } from './dates'
 
@@ -14,8 +15,6 @@ export type Task = {
   goalId?: string
   startDate?: string
   recurrence?: Recurrence
-  quantity?: { target: number; unit?: string }
-  quantityProgress?: Record<string, number[]>
   completions?: Record<string, { at: string; xp: number }>
   occurrenceDate?: string
   completed?: { at: string; xp: number }
@@ -31,6 +30,10 @@ export type RoutineBlock = {
   weekly: boolean
   color: keyof typeof routineColors
   exceptions?: string[]
+  endDate?: string
+  sourceId?: string
+  originalDate?: string
+  seriesId?: string
 }
 export type PlannerData = {
   profile: Profile
@@ -38,9 +41,14 @@ export type PlannerData = {
   goals: Goal[]
   blocks: RoutineBlock[]
   challenges?: Challenge[]
+  habits?: Habit[]
 }
 
 const { progression, ranks } = plannerConfig
+export function createEmptyPlannerData(): PlannerData {
+  return { profile: { name: plannerConfig.defaultProfileName }, tasks: [], goals: [], blocks: [] }
+}
+
 const levelThresholds = [0]
 
 function addLevelThreshold() {
@@ -101,8 +109,12 @@ export function getProgress(data: PlannerData, today = localDate()) {
     ...getChallengeProgress(challenge, today), id: challenge.id, title: challenge.title, rewardXp: challenge.rewardXp,
   }))
   const completedChallenges = challengeProgress.filter(challenge => challenge.achieved)
-  const xp = taskXp + completedGoals.reduce((total, goal) => total + goal.bonusXp, 0)
-    + completedChallenges.reduce((total, challenge) => total + challenge.rewardXp, 0)
+  const habitPenalty = (data.habits ?? []).flatMap(habit => habit.setbacks)
+    .reduce((total, entry) => total + entry.xp, 0)
+  const habitXp = (data.habits ?? []).reduce((total, habit) =>
+    total + getHabitProgress(habit, today).daysWithout * plannerConfig.habitDayXp, 0)
+  const xp = Math.max(0, taskXp + completedGoals.reduce((total, goal) => total + goal.bonusXp, 0)
+    + completedChallenges.reduce((total, challenge) => total + challenge.rewardXp, 0) + habitXp - habitPenalty)
   const levelIndex = getLevelIndex(xp)
   const level = levelIndex + 1
   const rankIndex = rankMilestones.findLastIndex(rank => rank.from <= level)
@@ -129,9 +141,35 @@ export function weekStart(value: string) {
   return addDays(value, -parseDate(value).getDay())
 }
 
+export function getDailyTasks(tasks: Task[], date: string) {
+  const allTasks = tasks.map(task => {
+    if (!task.recurrence) return task
+    const scheduled = recurrenceDates(task.recurrence, date).includes(date)
+    return { ...task, completed: scheduled ? task.completions?.[date] : undefined, occurrenceDate: scheduled ? date : undefined }
+  })
+  const dayTasks = allTasks.filter(task => {
+    if (task.recurrence) return task.occurrenceDate === date
+    if (task.startDate && task.startDate > date) return false
+    return task.startDate === date || Boolean(task.completed && localDate(new Date(task.completed.at)) === date)
+  })
+  const pendingTasks = allTasks.filter(task => !task.recurrence && !task.completed && (!task.startDate || task.startDate < date))
+  dayTasks.sort((a, b) => Number(Boolean(a.completed)) - Number(Boolean(b.completed)))
+  return { allTasks, dayTasks, pendingTasks }
+}
+
+export function getTaskActivity(tasks: Task[]) {
+  const counts: Record<string, number> = {}
+  for (const task of tasks) {
+    const dates = Object.keys(task.completions ?? {})
+    if (task.completed) dates.push(localDate(new Date(task.completed.at)))
+    for (const date of dates) counts[date] = (counts[date] ?? 0) + 1
+  }
+  return counts
+}
+
 export function getOccurrences(blocks: RoutineBlock[], date: string) {
   return blocks.filter(block => {
-    if (block.exceptions?.includes(date) || date < block.date) return false
+    if (block.exceptions?.includes(date) || date < block.date || (block.endDate && date > block.endDate)) return false
     return block.weekly
       ? parseDate(date).getDay() === parseDate(block.date).getDay()
       : block.date === date

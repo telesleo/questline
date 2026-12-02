@@ -25,7 +25,7 @@ function AchievementList({ items }: { items: Entry[] }) {
       return <li className="achievement-entry" key={`${item.type}-${item.id}`}>
         <span className="achievement-icon tone-amber" aria-hidden="true"><Trophy size={22} /></span>
         <div><strong>{item.title}</strong>
-          <small>Project trophy · <time dateTime={item.date}>{formatDate(item.date)}</time></small>
+          <small><time dateTime={item.date}>{formatDate(item.date)}</time></small>
         </div>
       </li>
     })}

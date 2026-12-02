@@ -1,15 +1,16 @@
 import { useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
 import { CalendarDays, Check, ChevronLeft, ChevronRight, GripVertical, Repeat2, Trash2 } from 'lucide-react'
 import { routineColors } from '../config/planner'
-import type { BlockInput, Planner, SeriesScope } from '../application/planner'
-import { addDays, getOccurrences, getRoutineLanes, localDate, parseDate, weekStart, type RoutineBlock } from '../domain/planner'
-import { formatDate } from '../domain/dates'
+import type { BlockInput, Planner } from '../application/planner'
+import { addDays, getOccurrences, getRoutineLanes, parseDate, weekStart, type RoutineBlock } from '../domain/planner'
+import { formatDate, formatHour as clock, isCalendarDate } from '../domain/dates'
 import { AddButton, Modal, useAction } from './shared'
 import { DayPicker, Switch, weekdayOptions } from './FormControls'
+import { useToday } from './useToday'
+import { shiftRoutineTime } from '../domain/routine'
 
-const hours = Array.from({ length: 25 }, (_, hour) => hour)
+const hours = Array.from({ length: 49 }, (_, slot) => slot / 2)
 const startHours = hours.slice(0, -1)
-const clock = (hour: number) => `${String(hour).padStart(2, '0')}:00`
 const shortDay = (date: string) => parseDate(date).toLocaleDateString('en-US', { weekday: 'short' }).replace('.', '')
 
 type Occurrence = { block: RoutineBlock; date: string }
@@ -18,9 +19,10 @@ type Placement = { date: string; start: number; end: number }
 type Drag = Occurrence & { pointer: number; x: number; y: number; hourHeight: number; scrollY: number; resize: boolean; moved: boolean }
 
 export function RoutinePage({ blocks, planner }: { blocks: RoutineBlock[]; planner: Planner }) {
-  const today = localDate()
+  const today = useToday()
   const [selected, setSelected] = useState(today)
   const [editor, setEditor] = useState<Editor>()
+  const [clearing, setClearing] = useState<{ date: string; hour: number }>()
   const [preview, setPreview] = useState<(Placement & { id: string; source: string })>()
   const drag = useRef<Drag | null>(null)
   const suppressClick = useRef(false)
@@ -30,12 +32,9 @@ export function RoutinePage({ blocks, planner }: { blocks: RoutineBlock[]; plann
 
   function placement(event: ReactPointerEvent<HTMLElement>, current: Drag): Placement {
     const offset = window.scrollY - current.scrollY
-    const shift = Math.round((event.clientY - current.y + offset) / current.hourHeight)
-    if (current.resize) return { date: current.date, start: current.block.start, end: Math.min(24, Math.max(current.block.start + 1, current.block.end + shift)) }
-    const duration = current.block.end - current.block.start
-    const start = Math.min(24 - duration, Math.max(0, current.block.start + shift))
+    const time = shiftRoutineTime(current.block, (event.clientY - current.y + offset) / current.hourHeight, current.resize)
     const hovered = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>('[data-routine-date]')
-    return { date: hovered?.dataset.routineDate ?? current.date, start, end: start + duration }
+    return { date: current.resize ? current.date : hovered?.dataset.routineDate ?? current.date, ...time }
   }
 
   function startDrag(event: ReactPointerEvent<HTMLElement>, occurrence: Occurrence, resize: boolean) {
@@ -45,7 +44,7 @@ export function RoutinePage({ blocks, planner }: { blocks: RoutineBlock[]; plann
     event.stopPropagation()
     suppressClick.current = false
     drag.current = { ...occurrence, pointer: event.pointerId, x: event.clientX, y: event.clientY,
-      hourHeight: track.clientHeight / startHours.length, scrollY: window.scrollY, resize, moved: false }
+      hourHeight: track.clientHeight / 24, scrollY: window.scrollY, resize, moved: false }
     event.currentTarget.setPointerCapture(event.pointerId)
   }
 
@@ -77,7 +76,7 @@ export function RoutinePage({ blocks, planner }: { blocks: RoutineBlock[]; plann
   }
 
   return <>
-    <header className="page-heading"><div><h1>Routine</h1><p>Plan your week in one-hour blocks.</p></div>
+    <header className="page-heading"><div><h1>Routine</h1><p>Plan your week in 30-minute intervals.</p></div>
       <AddButton onClick={() => setEditor({ date: selected })}>New block</AddButton></header>
     <section className="panel routine-panel">
       <div className="routine-toolbar">
@@ -94,7 +93,9 @@ export function RoutinePage({ blocks, planner }: { blocks: RoutineBlock[]; plann
         <div className="timeline">
           <div className="timeline-column">
             <div className="timeline-heading">Time</div>
-            <div className="timeline-hours">{startHours.map(hour => <span key={hour}>{clock(hour)}</span>)}</div>
+            <div className="timeline-hours">{startHours.filter(Number.isInteger).map(hour => <button type="button" key={hour}
+              title={`Clear row ${clock(hour)}–${clock(hour + 1)}`} aria-label={`Clear row ${clock(hour)}–${clock(hour + 1)}`}
+              onClick={() => setClearing({ date: selected, hour })}>{clock(hour)}</button>)}</div>
           </div>
           {dates.map(date => {
             const entries = getRoutineLanes(getOccurrences(blocks, date))
@@ -132,26 +133,30 @@ export function RoutinePage({ blocks, planner }: { blocks: RoutineBlock[]; plann
           })}
         </div>
       </div>
-      <p className="routine-hint">Select a time slot to create a block. Use the side handle to move it and the bottom handle to resize it.</p>
+      <p className="routine-hint">Select a time slot to create a block. Move or resize in 30-minute steps using the handles. Changes replace overlapping blocks on the affected dates.</p>
       {action.error && <p className="error" role="alert">{action.error}</p>}
     </section>
-    {editor && <BlockEditor editor={editor} planner={planner} onClose={() => setEditor(undefined)} />}
+    {editor && <BlockEditor key={`${editor.block?.id ?? 'new'}-${editor.date}`} editor={editor} planner={planner}
+      onClose={() => setEditor(undefined)} />}
+    {clearing && <ClearRowDialog date={clearing.date} hour={clearing.hour} planner={planner} onClose={() => setClearing(undefined)} />}
   </>
 }
 
-function BlockEditor({ editor, planner, onClose }: { editor: Editor; planner: Planner; onClose: () => void }) {
+function BlockEditor({ editor, planner, onClose }: {
+  editor: Editor; planner: Planner; onClose: () => void
+}) {
   const { block } = editor
   const [title, setTitle] = useState(block?.title ?? '')
   const [date, setDate] = useState(editor.date)
   const [start, setStart] = useState(block?.start ?? editor.hour ?? 9)
-  const [end, setEnd] = useState(block?.end ?? (editor.hour ?? 9) + 1)
-  const [weekly, setWeekly] = useState(block?.weekly ?? false)
+  const [end, setEnd] = useState(block?.end ?? Math.min(24, (editor.hour ?? 9) + 1))
+  const [weekly, setWeekly] = useState(false)
   const [color, setColor] = useState<RoutineBlock['color']>(block?.color ?? 'violet')
-  const [scope, setScope] = useState<SeriesScope>('occurrence')
   const [copies, setCopies] = useState<string[]>([])
   const action = useAction()
-  const canSetRepeat = !block?.weekly || scope === 'series'
-  const copyOptions = date ? weekdayOptions.map(option => {
+  const validDate = isCalendarDate(date)
+  const canSetRepeat = validDate && !block
+  const copyOptions = validDate ? weekdayOptions.map(option => {
     const copyDate = addDays(weekStart(date), option.value)
     const label = `${option.accessibleLabel} ${formatDate(copyDate)}`
     return {
@@ -163,25 +168,19 @@ function BlockEditor({ editor, planner, onClose }: { editor: Editor; planner: Pl
   }) : []
 
   function save() {
-    let effectiveDate = date
-    if (block?.weekly && scope === 'series' && weekly) {
-      const offset = Math.round((+parseDate(date) - +parseDate(editor.date)) / 86_400_000)
-      effectiveDate = addDays(block.date, offset)
-    }
-    const input: BlockInput = { title: title.trim(), date: effectiveDate, start, end, weekly: canSetRepeat && weekly, color }
-    return planner.saveBlock(input, copies.filter(item => item !== date), block && { id: block.id, date: editor.date, scope })
+    const input: BlockInput = { title: title.trim(), date, start, end, weekly: canSetRepeat && weekly, color }
+    return planner.saveBlock(input, copies.filter(item => item !== date), block && { id: block.id, date: editor.date, scope: 'occurrence' })
   }
 
   return <Modal title={block ? 'Edit block' : 'New block'} onClose={onClose}>
     <form onSubmit={event => action.submit(event, save, onClose)}>
       <label>Activity<input autoFocus required maxLength={80} value={title} onChange={event => setTitle(event.target.value)} placeholder="e.g. Practice piano" /></label>
-      {block?.weekly && <label>Apply changes to<select value={scope} onChange={event => setScope(event.target.value as SeriesScope)}><option value="occurrence">This occurrence only</option><option value="series">Entire weekly series</option></select></label>}
       <label>Date<input type="date" required value={date} onChange={event => { setDate(event.target.value); setCopies([]) }} /></label>
       <div className="form-columns">
         <label>Start<select value={start} onChange={event => {
           const hour = Number(event.target.value)
           setStart(hour)
-          if (hour >= end) setEnd(hour + 1)
+          if (hour >= end) setEnd(hour + 0.5)
         }}>{startHours.map(hour => <option key={hour} value={hour}>{clock(hour)}</option>)}</select></label>
         <label>End<select value={end} onChange={event => setEnd(Number(event.target.value))}>{hours.filter(hour => hour > start).map(hour => <option key={hour} value={hour}>{clock(hour)}</option>)}</select></label>
       </div>
@@ -195,16 +194,41 @@ function BlockEditor({ editor, planner, onClose }: { editor: Editor; planner: Pl
         </div>
       </fieldset>
       {canSetRepeat && <Switch label="Repeat every week" checked={weekly} onChange={setWeekly} />}
-      <fieldset className="routine-copy-days"><legend>Copy to other days this week</legend>
+      {canSetRepeat && weekly && <p className="recurrence-preview">Repeats weekly from this date and replaces overlapping activities. Use Clear row to stop future blocks in that hour.</p>}
+      {block?.weekly && <p className="recurrence-preview">Changes apply to this occurrence. Use Clear row to remove future blocks in this hour.</p>}
+      {!block && validDate && <fieldset className="routine-copy-days"><legend>Copy to other days this week</legend>
         <DayPicker label="Copy activity to other days" options={copyOptions} selected={[date, ...copies]}
           onChange={dates => setCopies(dates.filter(item => item !== date))} />
         {canSetRepeat && weekly && <p className="recurrence-preview">Copies also repeat every week.</p>}
-      </fieldset>
+      </fieldset>}
       {action.error && <p className="error" role="alert">{action.error}</p>}
       <div className="form-actions">
         {block && <button type="button" className="button danger" disabled={action.pending}
-          onClick={() => { if (window.confirm(scope === 'series' ? 'Delete the entire series?' : 'Delete this block?')) void action.run(() => planner.deleteBlock(block.id, editor.date, scope), onClose) }}><Trash2 size={16} /> Delete</button>}
-        <button className="button primary" disabled={action.pending || !title.trim()}>{block ? 'Save changes' : 'Create block'}</button>
+          onClick={() => { if (window.confirm('Delete this occurrence?')) void action.run(() => planner.deleteBlock(block.id, editor.date, 'occurrence'), onClose) }}><Trash2 size={16} /> Delete occurrence</button>}
+        <button className="button primary" disabled={action.pending || !title.trim() || !validDate}>{block ? 'Save changes' : 'Create block'}</button>
+      </div>
+    </form>
+  </Modal>
+}
+
+function ClearRowDialog({ date: initialDate, hour: initialHour, planner, onClose }: {
+  date: string; hour: number; planner: Planner; onClose: () => void
+}) {
+  const [date, setDate] = useState(initialDate)
+  const [hour, setHour] = useState(initialHour)
+  const action = useAction()
+  const close = () => { if (!action.pending) onClose() }
+  return <Modal title="Clear row" onClose={close}>
+    <form onSubmit={event => action.submit(event, () => planner.clearRoutineRow(date, hour), onClose)}>
+      <label>Hour<select value={hour} onChange={event => setHour(Number(event.target.value))}>
+        {startHours.filter(Number.isInteger).map(hour => <option key={hour} value={hour}>{clock(hour)}–{clock(hour + 1)}</option>)}
+      </select></label>
+      <label>From date<input type="date" required value={date} onChange={event => setDate(event.target.value)} /></label>
+      <p>Remove every block overlapping {clock(hour)}–{clock(hour + 1)} from {isCalendarDate(date) ? formatDate(date) : 'the selected date'} onward, across all days, including future repeats. Earlier dates are kept.</p>
+      {action.error && <p className="error" role="alert">{action.error}</p>}
+      <div className="form-actions">
+        <button type="button" className="button secondary" disabled={action.pending} onClick={close}>Cancel</button>
+        <button className="button danger" disabled={action.pending || !isCalendarDate(date)}>{action.pending ? 'Clearing…' : 'Clear row'}</button>
       </div>
     </form>
   </Modal>

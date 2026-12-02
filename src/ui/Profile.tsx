@@ -1,10 +1,12 @@
 import { useState } from 'react'
-import { Crown, Crosshair, Flame, ListChecks, Pencil, Search, Shield, Sprout, Zap } from 'lucide-react'
+import { Crown, Crosshair, Flame, Leaf, ListChecks, Pencil, Search, Shield, Sprout, Zap } from 'lucide-react'
 import type { Planner } from '../application/planner'
 import { rankMilestones, type getProgress, type PlannerData } from '../domain/planner'
-import { BackupPanel } from './Backup'
 import { Achievements } from './Achievements'
 import { formatNumber, Modal, useAction } from './shared'
+import { getHabitBalance } from '../domain/habits'
+import { useToday } from './useToday'
+import { TaskActivity } from './TaskActivity'
 
 const rankIcons = { seed: Sprout, flame: Flame, focus: Search, crown: Crown }
 
@@ -60,6 +62,11 @@ export function ProfilePage({ data, progress, planner }: {
   const [showRanks, setShowRanks] = useState(false)
   const [name, setName] = useState(data.profile.name)
   const action = useAction()
+  const today = useToday()
+  const topHabits = (data.habits ?? [])
+    .map(habit => ({ ...habit, ...getHabitBalance(habit, today) }))
+    .sort((a, b) => b.balance - a.balance || b.successfulDays - a.successfulDays || a.title.localeCompare(b.title))
+    .slice(0, 3)
 
   return <>
     <header className="page-heading"><div><h1>My profile</h1><p>Track your progress, ranks, and achievements.</p></div>
@@ -83,8 +90,27 @@ export function ProfilePage({ data, progress, planner }: {
       <Stat icon={<ListChecks size={21} />} tone="mint" label="Completed tasks" value={formatNumber(progress.completed)} />
       <Stat icon={<Crosshair size={21} />} tone="amber" label="Next rank" value={progress.nextRank?.name ?? progress.rank.name} detail={progress.nextRank ? `Level ${progress.nextRank.from}` : 'Highest rank'} />
     </div>
+    <TaskActivity tasks={data.tasks} today={today} />
+    {topHabits.length > 0 && <section className="panel habit-summary" aria-labelledby="habit-summary-title">
+      <div className="section-head">
+        <h2 id="habit-summary-title"><Leaf size={19} /> Top habits</h2>
+        <a className="text-button" href="#habits">View all habits</a>
+      </div>
+      <p className="muted">Net progress is successful days minus setback days.</p>
+      <ul className="habit-summary-list">
+        {topHabits.map(habit => <li key={habit.id}>
+          <div>
+            <strong>{habit.title}</strong>
+            <span>{formatNumber(habit.successfulDays)} {habit.successfulDays === 1 ? 'successful day' : 'successful days'} · {formatNumber(habit.setbackDays)} {habit.setbackDays === 1 ? 'setback day' : 'setback days'}</span>
+          </div>
+          <div className="habit-balance" data-negative={habit.balance < 0 || undefined}>
+            <strong>{habit.balance > 0 ? '+' : ''}{formatNumber(habit.balance)} {Math.abs(habit.balance) === 1 ? 'day' : 'days'}</strong>
+            <span>Net progress</span>
+          </div>
+        </li>)}
+      </ul>
+    </section>}
     <Achievements items={progress.achievements} />
-    <BackupPanel planner={planner} />
     {showRanks && <Modal title="Ranks" onClose={() => setShowRanks(false)}>
       <RankTimeline rankIndex={progress.rankIndex} />
     </Modal>}

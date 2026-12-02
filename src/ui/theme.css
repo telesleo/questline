@@ -29,7 +29,7 @@
   --safe-area-bottom: env(safe-area-inset-bottom, 0px);
   --content-width: 1300px;
   --shadow-modal: 0 24px 96px #0008;
-  --hour-height: 54px;
+  --hour-height: 80px;
   --time-width: 62px;
   --calendar-heading-height: 43px;
 }

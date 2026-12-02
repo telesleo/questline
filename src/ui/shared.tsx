@@ -3,8 +3,7 @@ import { Activity, BookOpen, Check, ClipboardList, Music2, Pencil, Plus, Trash2,
 import { isRecurrence, recurrenceDates, recurrenceLabel, type Recurrence } from '../domain/recurrence'
 import { formatDate, isCalendarDate, localDate, parseDate } from '../domain/dates'
 import { TaskFrequency } from './TaskFrequency'
-import { TaskQuantity } from './TaskQuantity'
-import { DayPicker, weekdayOptions } from './FormControls'
+import { DayPicker, Switch, weekdayOptions } from './FormControls'
 import { plannerConfig } from '../config/planner'
 import type { Planner } from '../application/planner'
 import type { Goal, Task } from '../domain/planner'
@@ -71,21 +70,23 @@ export function TaskList({ tasks, goals = [], planner, onEdit, emptyMessage = 'N
       {tasks.map(task => {
         const Icon = taskIcons[task.icon]
         const goal = goals.find(item => item.id === task.goalId)
-        const start = task.quantity ? undefined : task.recurrence?.start ?? task.startDate
+        const start = task.recurrence?.start ?? task.startDate
+        const hasHistory = Object.keys(task.completions ?? {}).length > 0
         const upcoming = start && start > today
         const startLabel = start && (!task.recurrence || upcoming)
           ? `Start date · ${formatDate(start)}` : undefined
         return <li key={task.id} className="task-item">
           <div className={task.completed ? 'task-row is-completed' : 'task-row'}>
-            {!task.quantity && <button className="task-check" role="checkbox" aria-label={task.title} aria-checked={Boolean(task.completed)}
+            <button type="button" className="task-check" role="checkbox" aria-label={task.title} aria-checked={Boolean(task.completed)}
               disabled={action.pending || Boolean(task.recurrence ? !task.occurrenceDate || task.occurrenceDate > today : upcoming && !task.completed)}
               onClick={() => void action.run(() => planner.setTaskCompleted(task.id, !task.completed, task.occurrenceDate))}>
               {task.completed && <Check size={15} strokeWidth={3} />}
-            </button>}
+            </button>
             <span className={`task-icon task-${task.icon}`}><Icon size={17} /></span>
             <div className="task-copy"><strong>{task.title}</strong><small>{goal ? `Project · ${goal.title}` : plannerConfig.difficultyLabels[task.difficulty]}</small>
               {task.recurrence && <small>{recurrenceLabel(task.recurrence)}{!startLabel && !task.occurrenceDate && ' · Not scheduled today'}</small>}
               {startLabel && <small>{startLabel}</small>}
+              {!start && <small>No start date</small>}
             </div>
             <span className="task-xp"><Zap size={13} /> +{task.completed?.xp ?? plannerConfig.xpByDifficulty[task.difficulty]} XP</span>
             <div className="task-actions">
@@ -94,13 +95,9 @@ export function TaskList({ tasks, goals = [], planner, onEdit, emptyMessage = 'N
                 onClick={() => { if (confirmTaskDeletion(task)) void action.run(() => planner.deleteTask(task.id)) }}><Trash2 size={15} /></button>
             </div>
           </div>
-          {task.quantity && <TaskQuantity task={task} date={task.occurrenceDate} pending={action.pending}
-            disabled={Boolean(task.recurrence ? !task.occurrenceDate || task.occurrenceDate > today : upcoming)}
-            onRecord={amount => void action.run(() => planner.recordTaskQuantity(task.id, amount, task.occurrenceDate))} />}
-          {task.recurrence && <details className="task-frequency" open={expandFrequency}>
-            <summary>Frequency</summary>
+          {(task.recurrence || hasHistory) && <details className="task-frequency" open={Boolean(task.recurrence) && expandFrequency}>
+            <summary>{task.recurrence ? 'Frequency' : 'Occurrence history'}</summary>
             <TaskFrequency task={task} pending={action.pending}
-              onQuantity={(date, amount) => void action.run(() => planner.recordTaskQuantity(task.id, amount, date))}
               onToggle={(date, completed) => void action.run(() => planner.setTaskCompleted(task.id, completed, date))} />
           </details>}
         </li>
@@ -116,9 +113,7 @@ export function TaskEditor({ task, initialGoal, goals, planner, onClose }: {
   const [title, setTitle] = useState(task?.title ?? '')
   const [difficulty, setDifficulty] = useState<Task['difficulty']>(task?.difficulty ?? 'normal')
   const [goalId, setGoalId] = useState(task?.goalId ?? initialGoal ?? '')
-  const [mode, setMode] = useState(task?.quantity ? 'quantity' : 'check')
-  const [target, setTarget] = useState(task?.quantity?.target ?? 10)
-  const [quantityUnit, setQuantityUnit] = useState(task?.quantity?.unit ?? '')
+  const [hasStart, setHasStart] = useState(() => !task || Boolean(task.recurrence || task.startDate))
   const [repeating, setRepeating] = useState(Boolean(task?.recurrence))
   const [interval, setInterval] = useState(task?.recurrence?.interval ?? 1)
   const [unit, setUnit] = useState<Recurrence['unit']>(task?.recurrence?.unit ?? 'day')
@@ -128,46 +123,33 @@ export function TaskEditor({ task, initialGoal, goals, planner, onClose }: {
   const [chosenEnd, setEnd] = useState(task?.recurrence?.end)
   const [count, setCount] = useState(task?.recurrence?.count ?? 10)
 
-  const validStart = isCalendarDate(start)
-  const weekdays = selectedWeekdays ?? (validStart ? [parseDate(start).getDay()] : [])
+  const canRepeat = hasStart && isCalendarDate(start)
+  const weekdays = selectedWeekdays ?? (canRepeat ? [parseDate(start).getDay()] : [])
   const end = chosenEnd ?? start
-  const recurrence: Recurrence | undefined = mode !== 'quantity' && repeating ? {
+  const recurrence: Recurrence | undefined = canRepeat && repeating ? {
     interval, unit, start, weekdays: unit === 'week' ? weekdays : undefined,
     end: ending === 'date' ? end : undefined, count: ending === 'count' ? count : undefined,
   } : undefined
-  const valid = (mode === 'quantity' || validStart) && (!recurrence || isRecurrence(recurrence))
-    && (mode !== 'quantity' || (Number.isSafeInteger(target) && target >= 1 && target <= 1000000))
+  const valid = (!hasStart || canRepeat) && (!recurrence || isRecurrence(recurrence))
   const previousRule = task?.recurrence
   const replacingRule = previousRule && (previousRule.activeDays || previousRule.stages)
   const preview = recurrence && valid ? recurrenceDates(recurrence, '9999-12-31', 5) : []
 
   const action = useAction()
   return <Modal title={task ? 'Edit task' : 'New task'} onClose={onClose}>
-    <form onSubmit={event => action.submit(event, () => planner.saveTask({ title: title.trim(), difficulty, goalId: goalId || undefined, startDate: mode === 'quantity' ? undefined : start, recurrence,
-      quantity: mode === 'quantity' ? { target, unit: quantityUnit.trim() || undefined } : undefined,
+    <form onSubmit={event => action.submit(event, () => planner.saveTask({
+      title: title.trim(), difficulty, goalId: goalId || undefined, startDate: hasStart && !recurrence ? start : undefined, recurrence,
     }, task?.id), onClose)}>
       <label>Task name<input autoFocus required maxLength={100} value={title} onChange={event => setTitle(event.target.value)} /></label>
-      <label>Completion mode<select value={mode} onChange={event => setMode(event.target.value)}>
-        <option value="check">Standard</option><option value="quantity">Quantity</option>
-      </select></label>
-      {mode === 'quantity' && <fieldset className="recurrence-fields">
-        <legend>Quantity target</legend>
-        <div className="recurrence-row">
-          <label>Target<input type="number" required min={1} max={1000000} step={1} value={target || ''} onChange={event => setTarget(Number(event.target.value))} /></label>
-          <label>Unit <span className="muted">(optional)</span><input maxLength={40} placeholder="e.g. exercises" value={quantityUnit} onChange={event => setQuantityUnit(event.target.value)} /></label>
-        </div>
-        <p className="recurrence-preview">Add progress with +1 or an amount. Earn XP when you reach the target.</p>
-      </fieldset>}
-      {mode !== 'quantity' && <label>Start date<input type="date" required value={start} onChange={event => setStart(event.target.value)} /></label>}
       <label>Difficulty<select value={difficulty} onChange={event => setDifficulty(event.target.value as Task['difficulty'])}>
         {Object.entries(plannerConfig.difficultyLabels).map(([key, label]) => <option key={key} value={key}>{label} · {plannerConfig.xpByDifficulty[key as Task['difficulty']]} XP</option>)}
       </select></label>
       <label>Project<select value={goalId} onChange={event => setGoalId(event.target.value)}><option value="">No project</option>
         {goals.map(goal => <option key={goal.id} value={goal.id}>{goal.title}</option>)}</select></label>
-      {mode !== 'quantity' && <label>Repeat<select value={repeating ? 'yes' : 'no'} onChange={event => setRepeating(event.target.value === 'yes')}>
-        <option value="no">Once</option><option value="yes">Repeat</option>
-      </select></label>}
-      {mode !== 'quantity' && repeating && <fieldset className="recurrence-fields">
+      <Switch label="Set a start date" checked={hasStart} onChange={setHasStart} />
+      {hasStart && <label>Start date<input type="date" required value={start} onChange={event => setStart(event.target.value)} /></label>}
+      {canRepeat && <Switch label="Repeat" checked={repeating} onChange={setRepeating} />}
+      {recurrence && <fieldset className="recurrence-fields">
         <legend>Recurrence</legend>
         <div className="recurrence-row">
           <label>Every<input type="number" required min={1} max={3650} value={interval || ''} onChange={event => setInterval(Number(event.target.value))} /></label>
@@ -190,9 +172,9 @@ export function TaskEditor({ task, initialGoal, goals, planner, onClose }: {
         {!valid && <p className="error">Check the interval, selected days, and end condition.</p>}
         {preview.length > 0 && <p className="recurrence-preview">Upcoming dates · {preview.map(formatDate).join(' · ')}</p>}
         {unit === 'month' && <p className="recurrence-preview">Shorter months use the last available day.</p>}
-        {Boolean(goalId) && <p className="recurrence-preview">Tasks without an end condition keep the project in progress.</p>}
-        {Boolean(task) && <p className="recurrence-preview">Schedule changes preserve previous completions.</p>}
+        {Boolean(goalId) && ending === 'never' && <p className="recurrence-preview">Tasks without an end condition keep the project in progress.</p>}
       </fieldset>}
+      {task?.recurrence && !recurrence && <p className="recurrence-preview">Saving ends the repeat schedule and keeps previous occurrences in the task history.</p>}
       {action.error && <p className="error" role="alert">{action.error}</p>}
       <div className="form-actions">
         {task && <button type="button" className="button danger" disabled={action.pending}

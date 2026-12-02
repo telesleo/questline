@@ -4,7 +4,6 @@ import { addDays, formatDate, parseDate } from '../domain/dates'
 import type { Task } from '../domain/planner'
 import { recurrenceDates } from '../domain/recurrence'
 import { useToday } from './useToday'
-import { TaskQuantity } from './TaskQuantity'
 
 const states = {
   done: 'Completed',
@@ -14,18 +13,17 @@ const states = {
   unscheduled: 'Not scheduled',
 } as const
 
-export function TaskFrequency({ task, pending, onToggle, onQuantity }: {
+export function TaskFrequency({ task, pending, onToggle }: {
   task: Task; pending: boolean; onToggle: (date: string, completed: boolean) => void
-  onQuantity: (date: string, amount: number | 'undo') => void
 }) {
   const today = useToday()
   const [offset, setOffset] = useState(0)
   const [selected, setSelected] = useState(today)
-  const rule = task.recurrence!
+  const rule = task.recurrence
   const anchor = addDays(today, offset)
   const start = addDays(anchor, -parseDate(anchor).getDay() - 63)
   const end = addDays(start, 83)
-  const scheduled = recurrenceDates(rule, end)
+  const scheduled = rule ? recurrenceDates(rule, end) : []
   const scheduledDates = new Set(scheduled)
   const days = Array.from({ length: 84 }, (_, index) => {
     const date = addDays(start, index)
@@ -65,7 +63,7 @@ export function TaskFrequency({ task, pending, onToggle, onQuantity }: {
           })}
         </div>
         <div className="frequency-weekdays" aria-hidden="true"><span>Sun</span><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span></div>
-        <div className="frequency-grid" role="group" aria-label={`Frequency for ${task.title}`}>
+        <div className="frequency-grid" role="group" aria-label={`${rule ? 'Frequency' : 'Occurrence history'} for ${task.title}`}>
           {days.map(day => <button type="button" key={day.date} className="frequency-day" data-state={day.state}
             data-today={day.date === today || undefined} aria-pressed={day.date === selected}
             aria-label={`${formatDate(day.date)} · ${states[day.state]}`} title={`${formatDate(day.date)} · ${states[day.state]}`}
@@ -74,17 +72,13 @@ export function TaskFrequency({ task, pending, onToggle, onQuantity }: {
       </div>
     </div>
     <div className="frequency-legend" aria-label="Legend">
-      {(['done', 'missed', 'pending', 'planned'] as const).map(state => <span key={state}><i className="frequency-day" data-state={state} aria-hidden="true" />{states[state]}</span>)}
+      {(rule ? ['done', 'missed', 'pending', 'planned'] as const : ['done'] as const).map(state => <span key={state}><i className="frequency-day" data-state={state} aria-hidden="true" />{states[state]}</span>)}
     </div>
     {expected.length > 0 && <p className="frequency-count">{completed} of {expected.length} scheduled occurrences through today completed in this period</p>}
     {selectedDay && <div className="frequency-selection" aria-live="polite">
       <span>{formatDate(selectedDay.date)} · {states[selectedDay.state]}</span>
-      {!task.quantity && selectedDay.date <= today && (selectedDay.done || scheduledDates.has(selectedDay.date)) && <button type="button" className="text-button" disabled={pending}
+      {selectedDay.date <= today && (selectedDay.done || scheduledDates.has(selectedDay.date)) && <button type="button" className="text-button" disabled={pending}
         onClick={() => onToggle(selectedDay.date, !selectedDay.done)}>{selectedDay.done ? 'Undo completion' : 'Mark as completed'}</button>}
     </div>}
-    {task.quantity && selectedDay && selectedDay.date !== task.occurrenceDate && selectedDay.date <= today
-      && (selectedDay.done || scheduledDates.has(selectedDay.date) || task.quantityProgress?.[selectedDay.date]?.length) &&
-      <TaskQuantity key={selectedDay.date} task={task} date={selectedDay.date} pending={pending}
-        disabled={!scheduledDates.has(selectedDay.date)} onRecord={amount => onQuantity(selectedDay.date, amount)} />}
   </div>
 }

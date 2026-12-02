@@ -1,11 +1,12 @@
 import { isRecurrence, recurrenceDates } from '../domain/recurrence'
 import { plannerConfig } from '../config/planner'
-import { getGoalProgress, getProgress } from '../domain/planner'
+import { createEmptyPlannerData, getGoalProgress, getProgress } from '../domain/planner'
 import type { Goal, PlannerData, RoutineBlock, Task } from '../domain/planner'
 import { parseBackup, serializeBackup } from './backup'
 import { getChallengeProgress } from '../domain/challenge'
-import { isCalendarDate, localDate } from '../domain/dates'
-import { isTaskQuantity, quantityBatches, quantityCount, withQuantityBatches } from '../domain/quantity'
+import { addDays, isCalendarDate, localDate } from '../domain/dates'
+import type { Habit } from '../domain/habits'
+import { replaceRoutineConflicts } from '../domain/routine'
 
 export interface PlannerRepository {
   read(): Promise<PlannerData>
@@ -13,9 +14,9 @@ export interface PlannerRepository {
   update(change: (current: PlannerData) => PlannerData): Promise<void>
 }
 
-export type TaskInput = Pick<Task, 'title' | 'difficulty' | 'goalId' | 'startDate' | 'recurrence' | 'quantity'>
-export type BlockInput = Omit<RoutineBlock, 'id' | 'exceptions'>
-export type SeriesScope = 'occurrence' | 'series'
+export type TaskInput = Pick<Task, 'title' | 'difficulty' | 'goalId' | 'startDate' | 'recurrence'>
+export type BlockInput = Omit<RoutineBlock, 'id' | 'exceptions' | 'sourceId' | 'originalDate' | 'seriesId'>
+export type SeriesScope = 'occurrence' | 'following' | 'series'
 export type XpReward = 'task' | 'goal'
 
 function newId() {
@@ -66,11 +67,51 @@ export function createPlanner(repository: PlannerRepository, onXpEarned?: (rewar
     saveProfile(name: string) {
       return repository.update(data => ({ ...data, profile: { name: name.trim() || plannerConfig.defaultProfileName } }))
     },
-    saveTask(input: TaskInput, id?: string) {
-      if (input.quantity !== undefined && !isTaskQuantity(input.quantity)) {
-        return Promise.reject(new Error('Enter a whole-number target between 1 and 1,000,000 and a unit up to 40 characters.'))
+    deleteAllData() {
+      return repository.update(() => createEmptyPlannerData())
+    },
+    saveHabit(input: Pick<Habit, 'title' | 'description' | 'startDate'>, id?: string) {
+      const title = input.title.trim()
+      const description = input.description?.trim()
+      if (description && description.length > 280) {
+        return Promise.reject(new Error('Keep the description within 280 characters.'))
       }
-      if (!input.quantity && input.startDate !== undefined && !isCalendarDate(input.startDate)) {
+      if (!title || title.length > 100 || !isCalendarDate(input.startDate) || input.startDate > localDate()) {
+        return Promise.reject(new Error('Enter a habit name and a start date on or before today.'))
+      }
+      return repository.update(data => {
+        const existing = data.habits?.find(habit => habit.id === id)
+        if (id && !existing) throw new Error('This habit is no longer available.')
+        if (existing?.setbacks.some(entry => entry.date < input.startDate)) {
+          throw new Error('The start date must include all recorded setbacks.')
+        }
+        return { ...data, habits: id
+          ? (data.habits ?? []).map(habit => habit.id === id ? { ...habit, title, description: description || undefined, startDate: input.startDate } : habit)
+          : [...(data.habits ?? []), { id: newId(), title, description: description || undefined, startDate: input.startDate, setbacks: [] }],
+        }
+      })
+    },
+    setHabitSetback(id: string, date: string, recorded: boolean) {
+      return repository.update(data => {
+        const existing = data.habits?.find(habit => habit.id === id)
+        if (!existing) throw new Error('This habit is no longer available.')
+        if (!isCalendarDate(date) || date < existing.startDate || date > localDate()) {
+          throw new Error('Choose a date between the tracking start and today.')
+        }
+        return { ...data, habits: data.habits?.map(habit => {
+          if (habit.id !== id) return habit
+          const setbacks = habit.setbacks.filter(entry => entry.date !== date)
+          if (recorded) setbacks.push(habit.setbacks.find(entry => entry.date === date)
+            ?? { date, xp: plannerConfig.habitSetbackXp })
+          return { ...habit, setbacks: setbacks.sort((a, b) => a.date.localeCompare(b.date)) }
+        }) }
+      })
+    },
+    deleteHabit(id: string) {
+      return repository.update(data => ({ ...data, habits: (data.habits ?? []).filter(habit => habit.id !== id) }))
+    },
+    saveTask(input: TaskInput, id?: string) {
+      if (input.startDate !== undefined && !isCalendarDate(input.startDate)) {
         return Promise.reject(new Error('Enter a valid start date.'))
       }
       if (input.recurrence && !isRecurrence(input.recurrence)) {
@@ -78,85 +119,37 @@ export function createPlanner(repository: PlannerRepository, onXpEarned?: (rewar
       }
       return updateProgress(data => {
         const goalId = data.goals.some(goal => goal.id === input.goalId) ? input.goalId : undefined
-        const changes = { ...input, goalId, quantity: input.quantity, recurrence: input.recurrence, startDate: input.quantity || input.recurrence ? undefined : input.startDate }
+        const { title, difficulty, recurrence, startDate } = input
+        const changes = { title, difficulty, goalId, recurrence, startDate: recurrence ? undefined : startDate }
         return {
           ...data,
           tasks: id
-            ? data.tasks.map(task => {
-              if (task.id !== id) return task
-              let updated: Task = {
-                ...task, ...changes, startDate: changes.quantity || changes.recurrence ? undefined : changes.startDate ?? task.recurrence?.start ?? task.startDate,
-                quantityProgress: changes.quantity ? task.quantityProgress : undefined,
-              }
-              if (updated.quantity) {
-                if (task.quantity && task.recurrence && !updated.recurrence) {
-                  const dates = new Set([
-                    ...Object.keys(task.quantityProgress ?? {}), ...Object.keys(task.completions ?? {}),
-                  ].filter(isCalendarDate))
-                  updated = withQuantityBatches(updated, [...dates].sort().flatMap(date => quantityBatches(task, date)))
-                  return updated
-                }
-                const keys = updated.recurrence
-                  ? new Set([...Object.keys(updated.quantityProgress ?? {}), ...Object.keys(updated.completions ?? {})].filter(isCalendarDate))
-                  : new Set(['total'])
-                for (const key of keys) {
-                  const date = updated.recurrence ? key : undefined
-                  updated = withQuantityBatches(updated, quantityBatches(task.quantity ? task : updated, date), date)
-                }
-              }
-              return updated
-            })
-            : [...data.tasks, { ...changes, startDate: changes.quantity || changes.recurrence ? undefined : changes.startDate ?? localDate(), id: newId(), icon: 'list' }],
+            ? data.tasks.map(task => task.id === id ? { ...task, ...changes } : task)
+            : [...data.tasks, { ...changes, id: newId(), icon: 'list' }],
         }
       })
     },
-    setTaskCompleted(id: string, completed: boolean, date = localDate()) {
+    setTaskCompleted(id: string, completed: boolean, date?: string) {
       return updateProgress(data => ({
         ...data,
         tasks: data.tasks.map(task => {
           if (task.id !== id) return task
-          if (task.quantity) throw new Error('Use the quantity controls to record progress for this task.')
           const completion = { at: new Date().toISOString(), xp: plannerConfig.xpByDifficulty[task.difficulty] }
-          if (!task.recurrence) {
+          if (!task.recurrence && date === undefined) {
             if (completed && !task.completed && task.startDate && task.startDate > localDate()) {
               throw new Error('This task is available on its start date.')
             }
             return { ...task, completed: completed ? task.completed ?? completion : undefined }
           }
-          if (!isCalendarDate(date) || date > localDate()
-            || (completed && !recurrenceDates(task.recurrence, date).includes(date))) {
+          const occurrenceDate = date ?? localDate()
+          if (!isCalendarDate(occurrenceDate) || occurrenceDate > localDate()
+            || (completed && (!task.recurrence || !recurrenceDates(task.recurrence, occurrenceDate).includes(occurrenceDate)))) {
             throw new Error('Choose a valid occurrence on or before today.')
           }
           const completions = { ...task.completions }
-          if (completed) completions[date] ??= completion
-          else delete completions[date]
+          if (completed) completions[occurrenceDate] ??= completion
+          else delete completions[occurrenceDate]
           return { ...task, completions }
-        }),
-      }))
-    },
-    recordTaskQuantity(id: string, amount: number | 'undo', date = localDate()) {
-      if (amount !== 'undo' && (!Number.isSafeInteger(amount) || amount < 1)) {
-        return Promise.reject(new Error('Enter a positive whole-number amount.'))
-      }
-      return updateProgress(data => ({
-        ...data,
-        tasks: data.tasks.map(task => {
-          if (task.id !== id) return task
-          if (!task.quantity) throw new Error('This task does not have a quantity target.')
-          const batches = [...quantityBatches(task, date)]
-          if (task.recurrence) {
-            if (!isCalendarDate(date) || date > localDate()
-              || (amount !== 'undo' && !recurrenceDates(task.recurrence, date).includes(date))) {
-              throw new Error('Choose a valid occurrence on or before today.')
-            }
-          }
-          if (amount === 'undo') batches.pop()
-          else {
-            const remaining = task.quantity.target - quantityCount(task, date)
-            if (remaining <= 0) return task
-            batches.push(Math.min(amount, remaining))
-          }
-          return withQuantityBatches(task, batches, date)
         }),
       }))
     },
@@ -217,33 +210,99 @@ export function createPlanner(repository: PlannerRepository, onXpEarned?: (rewar
       }))
     },
     saveBlock(input: BlockInput, copies: string[] = [], edit?: { id: string; date: string; scope: SeriesScope }) {
-      if (!input.title.trim() || !input.date || !Number.isInteger(input.start) || !Number.isInteger(input.end)
+      if (!isCalendarDate(input.date) || !copies.every(isCalendarDate)) {
+        return Promise.reject(new Error('Choose a valid date.'))
+      }
+      if (input.endDate && (!isCalendarDate(input.endDate) || input.endDate < input.date || copies.some(date => date > input.endDate!))) {
+        return Promise.reject(new Error('Choose an end date on or after the start date.'))
+      }
+      if (!input.title.trim() || !Number.isInteger(input.start * 2) || !Number.isInteger(input.end * 2)
         || input.start < 0 || input.end > 24 || input.start >= input.end) {
         return Promise.reject(new Error('Choose an end time after the start time.'))
       }
       return updateProgress(data => {
         const existing = data.blocks.find(block => block.id === edit?.id)
         if (edit && !existing) return data
+        if (edit && !isCalendarDate(edit.date)) throw new Error('Choose a valid occurrence date.')
         const occurrence = existing?.weekly && edit?.scope === 'occurrence'
-        const entries = copies.filter(date => date !== input.date).map(date => ({ ...input, date, id: newId() }))
-        const blocks = data.blocks.map(block => {
+        const following = existing?.weekly && edit?.scope === 'following'
+        const entries: RoutineBlock[] = [...new Set(copies)].filter(date => date !== input.date).map(date => ({ ...input, date, id: newId() }))
+        let blocks = data.blocks.map(block => {
           if (block.id !== edit?.id) return block
           if (occurrence) return { ...block, exceptions: [...new Set([...(block.exceptions ?? []), edit.date])] }
-          return { ...block, ...input, exceptions: input.weekly && input.date === block.date ? block.exceptions : undefined }
+          if (following) return { ...block, seriesId: block.seriesId ?? block.id, endDate: addDays(edit.date, -1) }
+          return { ...block, ...input, endDate: input.endDate, exceptions: input.weekly ? block.exceptions : undefined }
         })
-        if (!existing || occurrence) entries.unshift({ ...input, weekly: occurrence ? false : input.weekly, id: newId() })
-        return { ...data, blocks: [...blocks, ...entries] }
+        if (following) {
+          blocks = blocks.filter(block => block.id !== existing.id || block.date < edit.date)
+          const nextId = newId()
+          blocks = blocks.map(block => block.sourceId === existing.id && (block.originalDate ?? block.date) >= edit.date
+            ? { ...block, sourceId: nextId } : block)
+          entries.unshift({ ...input, id: nextId, seriesId: existing.seriesId ?? existing.id,
+            exceptions: existing.exceptions?.filter(date => date >= edit.date) })
+        } else if (!existing || occurrence) {
+          entries.unshift({ ...input, weekly: occurrence ? false : input.weekly, id: newId(),
+            sourceId: occurrence ? existing.id : undefined, originalDate: occurrence ? edit.date : undefined })
+        }
+        const replacements = [...entries]
+        if (existing && !occurrence && !following) {
+          const updated = blocks.find(block => block.id === existing.id)
+          if (updated) replacements.push(updated)
+        }
+        return { ...data, blocks: replaceRoutineConflicts([...blocks, ...entries], replacements) }
       })
     },
     deleteBlock(id: string, date: string, scope: SeriesScope) {
-      return updateProgress(data => ({
-        ...data,
-        blocks: data.blocks.flatMap(block => {
+      if (!isCalendarDate(date)) return Promise.reject(new Error('Choose a valid date.'))
+      return updateProgress(data => {
+        const selected = data.blocks.find(block => block.id === id)
+        if (!selected) return data
+        const seriesId = selected.seriesId ?? selected.id
+        const seriesIds = new Set(data.blocks.filter(block => block.id === seriesId || block.seriesId === seriesId).map(block => block.id))
+        return { ...data, blocks: data.blocks.flatMap(block => {
+          if (scope === 'series' && (seriesIds.has(block.id) || (block.sourceId && seriesIds.has(block.sourceId)))) return []
+          if (scope === 'following' && selected.weekly) {
+            if (block.sourceId && seriesIds.has(block.sourceId) && (block.originalDate ?? block.date) >= date) return []
+            if (seriesIds.has(block.id)) {
+              if (block.date >= date) return []
+              const cutoff = addDays(date, -1)
+              return [{ ...block, endDate: block.endDate && block.endDate < cutoff ? block.endDate : cutoff }]
+            }
+            return [block]
+          }
           if (block.id !== id) return [block]
           if (scope === 'series' || !block.weekly) return []
           return [{ ...block, exceptions: [...new Set([...(block.exceptions ?? []), date])] }]
-        }),
-      }))
+        }) }
+      })
+    },
+    clearRoutineRow(date: string, hour: number) {
+      if (!isCalendarDate(date) || !Number.isInteger(hour) || hour < 0 || hour > 23) {
+        return Promise.reject(new Error('Choose a valid date and hour.'))
+      }
+      return repository.update(data => {
+        const blocks = data.blocks.flatMap(block => {
+          if (block.end <= hour || block.start >= hour + 1) return [block]
+          if (block.endDate && block.endDate < date) return [block]
+          if (!block.weekly) return block.date < date ? [block] : []
+          if (block.date >= date) return []
+          return [{ ...block, endDate: addDays(date, -1) }]
+        })
+        const remainingIds = new Set(blocks.map(block => block.id))
+        return { ...data, blocks: blocks.map(block =>
+          block.sourceId && !remainingIds.has(block.sourceId)
+            ? { ...block, sourceId: undefined, originalDate: undefined } : block) }
+      })
+    },
+    restoreBlockOccurrence(id: string, date: string) {
+      if (!isCalendarDate(date)) return Promise.reject(new Error('Choose a valid date.'))
+      return repository.update(data => {
+        const source = data.blocks.find(block => block.id === id && block.weekly)
+        if (!source) throw new Error('This repeating activity is no longer available.')
+        const blocks = data.blocks.filter(block => !(block.sourceId === id && block.originalDate === date))
+          .map(block => block.id === id ? { ...block, exceptions: block.exceptions?.filter(item => item !== date) } : block)
+        return { ...data, blocks: replaceRoutineConflicts(blocks, [{ ...source, date, weekly: false, exceptions: undefined, endDate: undefined }]) }
+      })
     },
   }
 }

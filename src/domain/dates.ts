@@ -8,6 +8,11 @@ export function formatDate(value: string) {
   return `${day}/${month}/${year}`
 }
 
+export function formatHour(hour: number) {
+  const minutes = Math.round(hour * 60)
+  return `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`
+}
+
 export function parseDate(value: string) {
   const [year, month, day] = value.split('-').map(Number)
   return new Date(year, month - 1, day, 12)
