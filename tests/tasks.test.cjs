@@ -14,10 +14,11 @@ execFileSync(process.execPath, [require.resolve('typescript/bin/tsc'),
 const { createPlanner } = require(path.join(output, 'application/planner.js'))
 const { parseBackup, serializeBackup } = require(path.join(output, 'application/backup.js'))
 const { getDailyTasks, getTaskActivity, getOccurrences, getProgress, localDate, addDays } = require(path.join(output, 'domain/planner.js'))
-const { shiftRoutineTime } = require(path.join(output, 'domain/routine.js'))
+const { routineRepeatDates, shiftRoutineTime } = require(path.join(output, 'domain/routine.js'))
 const { formatHour } = require(path.join(output, 'domain/dates.js'))
 const { plannerConfig } = require(path.join(output, 'config/planner.js'))
 const { getHabitProgress } = require(path.join(output, 'domain/habits.js'))
+const { recurrenceDates } = require(path.join(output, 'domain/recurrence.js'))
 
 function setup() {
   let data = { profile: { name: 'Test' }, tasks: [], goals: [], blocks: [] }
@@ -74,32 +75,53 @@ test('routine times support half hours, drag snapping, day boundaries, and backu
   assert.equal(restored.data().blocks[0].start, 9.5)
 })
 
-test('routine exceptions can be edited, restored, and removed with the entire series', async () => {
+test('a one-time routine can become a linked weekly series and be rescheduled or deleted from any day', async () => {
   const s = setup()
-  const input = { title: 'Read', date: '2026-12-02', start: 9, end: 10, weekly: true, color: 'blue' }
+  const input = { title: 'Read', date: '2026-12-05', start: 9, end: 10, weekly: false, color: 'blue' }
+  const repeats = { ...input, weekly: true }
+  const occurs = date => getOccurrences(s.data().blocks, date)
   await s.planner.saveBlock(input)
-  const id = s.data().blocks[0].id
-  const specialDate = '2026-12-09'
-  await s.planner.saveBlock({ ...input, date: specialDate, start: 9.5, end: 10.5, weekly: false }, [],
-    { id, date: specialDate, scope: 'occurrence' })
-  assert.equal(getOccurrences(s.data().blocks, specialDate).length, 1)
-  assert.equal(getOccurrences(s.data().blocks, specialDate)[0].start, 9.5)
-  assert.equal(getOccurrences(s.data().blocks, '2026-12-16')[0].start, 9)
-  await s.planner.restoreBlockOccurrence(id, specialDate)
+  const edit = date => occurs(date)[0].id
+  await s.planner.saveBlock(repeats, [], edit(input.date))
+  assert.equal(occurs('2026-12-12').length, 1)
+
+  const [date, ...copies] = routineRepeatDates(input.date, [0, 1, 2, 3, 4, 5, 6])
+  await s.planner.saveBlock({ ...repeats, date }, copies, edit('2026-12-12'))
+  await s.planner.saveBlock({ ...repeats, date, title: 'Piano', start: 10, end: 11, color: 'violet' }, copies, edit('2026-12-13'))
+  for (const day of [date, ...copies]) {
+    const [block] = occurs(addDays(day, 14))
+    assert.deepEqual([block.title, block.start, block.end, block.color], ['Piano', 10, 11, 'violet'])
+  }
+
+  const [friday] = routineRepeatDates(input.date, [5])
+  await s.planner.saveBlock({ ...repeats, date: friday }, [], edit('2026-12-13'))
+  assert.equal(occurs('2026-12-18').length, 1)
+  assert.equal(occurs('2026-12-19').length, 0)
+  await s.planner.saveBlock({ ...repeats, date: friday }, ['2026-12-19'], edit('2026-12-18'))
+  const restored = setup()
+  await restored.planner.restoreBackup(await s.planner.exportBackup())
+  await restored.planner.deleteBlock(occurs('2026-12-19')[0].id)
+  assert.deepEqual(restored.data().blocks, [])
+
+  await s.planner.saveBlock({ ...input, date: '2026-12-19' }, [], edit('2026-12-19'))
   assert.equal(s.data().blocks.length, 1)
-  assert.equal(getOccurrences(s.data().blocks, specialDate)[0].start, 9)
-  await s.planner.deleteBlock(id, specialDate, 'occurrence')
-  assert.equal(getOccurrences(s.data().blocks, specialDate).length, 0)
-  await s.planner.restoreBlockOccurrence(id, specialDate)
-  await s.planner.saveBlock({ ...input, date: specialDate, start: 10, end: 11 }, [],
-    { id, date: specialDate, scope: 'following' })
-  assert.equal(getOccurrences(s.data().blocks, input.date)[0].start, 9)
-  assert.equal(getOccurrences(s.data().blocks, specialDate)[0].start, 10)
-  await s.planner.deleteBlock(id, specialDate, 'series')
-  assert.equal(s.data().blocks.length, 0)
-  await s.planner.saveBlock(input)
-  await s.planner.deleteBlock('missing', input.date, 'series')
-  assert.equal(s.data().blocks.length, 1)
+  assert.equal(occurs('2026-12-19')[0].weekly, false)
+  assert.equal(occurs('2026-12-25').length, 0)
+})
+
+test('editing a linked routine keeps a cleared row cutoff and leaves independent activities alone', async () => {
+  const s = setup()
+  const saturday = '2026-12-05'
+  const sunday = '2026-12-06'
+  const input = { title: 'Read', date: saturday, start: 9, end: 10, weekly: true, color: 'blue' }
+  await s.planner.saveBlock(input, [sunday])
+  await s.planner.saveBlock({ ...input, date: '2026-12-07' })
+  await s.planner.clearRoutineRow('2026-12-13', 9)
+  const id = getOccurrences(s.data().blocks, sunday)[0].id
+  await s.planner.saveBlock({ ...input, title: 'Piano', start: 10, end: 11 }, [sunday], id)
+  assert.equal(getOccurrences(s.data().blocks, '2026-12-12')[0].title, 'Piano')
+  assert.equal(getOccurrences(s.data().blocks, '2026-12-13').length, 0)
+  assert.equal(getOccurrences(s.data().blocks, '2026-12-07')[0].title, 'Read')
 })
 
 test('new weekly routines replace overlapping schedules from the new date and keep adjacent slots', async () => {
@@ -127,20 +149,18 @@ test('one-time and bounded replacements leave no overlaps and preserve other wee
   assert.deepEqual(getOccurrences(restored.blocks, '2026-12-23').map(block => block.title), ['Weekly'])
 })
 
-test('restoring a skipped routine replaces a conflicting occurrence and future deletion covers split schedules', async () => {
+test('one-time routine copies can be edited and deleted independently', async () => {
   const s = setup()
-  const input = { title: 'Weekly', date: '2026-12-02', start: 9, end: 10, weekly: true, color: 'blue' }
-  await s.planner.saveBlock(input)
-  const id = s.data().blocks[0].id
-  await s.planner.saveBlock({ ...input, title: 'Special', date: '2026-12-09', weekly: false })
-  await s.planner.restoreBlockOccurrence(id, '2026-12-09')
-  assert.deepEqual(getOccurrences(s.data().blocks, '2026-12-09').map(block => block.title), ['Weekly'])
-  await s.planner.saveBlock({ ...input, date: '2026-12-09', start: 10, end: 11 }, [],
-    { id, date: '2026-12-09', scope: 'following' })
-  await s.planner.deleteBlock(id, '2026-12-09', 'following')
-  assert.equal(getOccurrences(s.data().blocks, '2026-12-02').length, 1)
-  assert.equal(getOccurrences(s.data().blocks, '2026-12-09').length, 0)
-  assert.equal(getOccurrences(s.data().blocks, '2026-12-16').length, 0)
+  const input = { title: 'Read', date: '2026-12-02', start: 9, end: 10, weekly: false, color: 'blue' }
+  const copyDate = '2026-12-04'
+  const movedDate = '2026-12-05'
+  await s.planner.saveBlock(input, [copyDate, copyDate])
+  const [copy] = getOccurrences(s.data().blocks, copyDate)
+  await s.planner.saveBlock({ ...input, date: movedDate, title: 'Piano' }, [], copy.id)
+  assert.equal(getOccurrences(s.data().blocks, copyDate).length, 0)
+  assert.equal(getOccurrences(s.data().blocks, movedDate)[0].title, 'Piano')
+  await s.planner.deleteBlock(copy.id)
+  assert.deepEqual(s.data().blocks.map(block => block.date), [input.date])
 })
 
 test('deleting all data resets every collection and profile and allows a fresh start', async () => {
@@ -151,7 +171,6 @@ test('deleting all data resets every collection and profile and allows a fresh s
   await s.planner.setTaskCompleted(s.task().id, true)
   await s.planner.saveHabit({ title: 'Read daily', startDate: localDate() })
   await s.planner.setHabitSetback(s.data().habits[0].id, localDate(), true)
-  await s.planner.saveChallenge({ title: 'Legacy challenge', maxHp: 30 })
   await s.planner.saveBlock({ title: 'Reading', date: localDate(), start: 9, end: 10, weekly: true, color: 'blue' })
   const backup = await s.planner.exportBackup()
   await s.planner.deleteAllData()
@@ -163,6 +182,21 @@ test('deleting all data resets every collection and profile and allows a fresh s
   await s.planner.restoreBackup(backup)
   assert.equal(s.data().profile.name, 'Custom name')
   assert.equal(s.data().habits.length, 1)
+})
+
+test('obsolete challenge entries do not affect current XP or backups', async () => {
+  const s = setup()
+  await s.planner.saveTask(input)
+  await s.planner.setTaskCompleted(s.task().id, true)
+  const current = JSON.parse(await s.planner.exportBackup())
+  const today = localDate()
+  const oldData = { ...current.data, challenges: [{
+    id: 'old', title: 'Legacy challenge', startDate: today, maxHp: 1, rewardXp: 300, completedDays: [today],
+  }] }
+  assert.equal(getProgress(oldData, today).xp, taskXp)
+  assert.deepEqual(JSON.parse(serializeBackup(oldData)).data, current.data)
+  await s.planner.restoreBackup(JSON.stringify({ ...current, data: oldData }))
+  assert.deepEqual(s.data(), current.data)
 })
 
 test('habit totals accumulate finished days through setbacks and across calendar boundaries', () => {
@@ -346,32 +380,11 @@ test('clearing a recurring schedule keeps its history independent of one-time co
   assert.equal(getProgress(s.data()).xp, taskXp)
 })
 
-test('restoring legacy quantity tasks preserves recorded completions and drops partial counts', async () => {
-  const s = setup()
-  const today = localDate()
-  const yesterday = addDays(today, -1)
-  const completion = { at: new Date().toISOString(), xp: 7 }
-  const legacyTask = { ...input, icon: 'list', quantity: { target: 10, unit: 'exercises' } }
-  const backup = serializeBackup({ ...s.data(), tasks: [
-    { ...legacyTask, id: 'partial', startDate: addDays(today, 1), quantityProgress: { total: [3] } },
-    { ...legacyTask, id: 'done', completed: completion, quantityProgress: { total: [10] } },
-    { ...legacyTask, id: 'recurring', recurrence: { start: yesterday, interval: 1, unit: 'day' },
-      completions: { [yesterday]: completion }, quantityProgress: { [yesterday]: [10], [today]: [3] } },
-    { ...input, id: 'standard', icon: 'list', startDate: addDays(today, 1) },
-  ] })
-  await s.planner.restoreBackup(backup)
-  const [partial, done, recurring, standard] = s.data().tasks
-  assert.equal(partial.completed, undefined)
-  assert.equal(partial.startDate, undefined)
-  assert.deepEqual(done.completed, completion)
-  assert.deepEqual(recurring.completions, { [yesterday]: completion })
-  assert.equal(recurring.recurrence.start, yesterday)
-  assert.equal(standard.startDate, addDays(today, 1))
-  assert.equal(getProgress(s.data()).xp, 14)
-  const exported = await s.planner.exportBackup()
-  assert.doesNotMatch(exported, /"quantity(?:Progress)?"/)
-  assert.deepEqual(parseBackup(exported), s.data())
-  await s.planner.setTaskCompleted(partial.id, true)
-  await s.planner.setTaskCompleted(recurring.id, true, today)
-  assert.equal(getProgress(s.data()).xp, 14 + taskXp * 2)
+test('task intervals honor daily counts, weekly days, and shorter months', () => {
+  assert.deepEqual(recurrenceDates({ unit: 'day', start: '2026-01-01', interval: 2, count: 3 }, '2026-02-01'),
+    ['2026-01-01', '2026-01-03', '2026-01-05'])
+  assert.deepEqual(recurrenceDates({ unit: 'week', start: '2026-01-05', interval: 2, weekdays: [1, 3], end: '2026-01-19' }, '2026-02-01'),
+    ['2026-01-05', '2026-01-07', '2026-01-19'])
+  assert.deepEqual(recurrenceDates({ unit: 'month', start: '2026-01-31', interval: 1 }, '2026-03-31'),
+    ['2026-01-31', '2026-02-28', '2026-03-31'])
 })

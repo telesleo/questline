@@ -281,13 +281,17 @@ legend { color: var(--muted); font-size: 12px; }
 .block-label strong { font-size: 11px; width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .block-label strong svg { vertical-align: middle; margin-right: 3px; }
 .block-label small { font-size: 10px; white-space: nowrap; }
-.move-block, .resize-block { position: absolute; display: grid; place-items: center; touch-action: none; }
+.move-block, .resize-block { position: absolute; display: grid; place-items: center; touch-action: pan-y; }
 .move-block { inset: 0 0 11px auto; width: 16px; cursor: grab; }
 .move-block svg { opacity: .65; }
 .resize-block { inset: auto 0 0; height: 11px; cursor: ns-resize; }
 .resize-block::after { content: ""; border-top: 2px solid currentColor; width: 16px; max-width: 60%; opacity: .65; }
 .drag-source { opacity: .38; }
 .drag-preview { --lanes: 1; display: grid; place-items: center; border-style: dashed; pointer-events: none; z-index: 2; font-size: 11px; }
+@media (hover: none) and (pointer: coarse) {
+  .move-block, .resize-block { display: none; }
+  .block-label { padding-inline-end: 5px; cursor: pointer; }
+}
 .routine-hint { color: var(--muted); margin-top: 11px; font-size: 12px; line-height: 1.5; }
 
 @media (max-width: 1050px) {
@@ -345,7 +349,6 @@ legend { color: var(--muted); font-size: 12px; }
   .timeline { grid-template-columns: var(--time-width) minmax(0, 1fr); }
   .timeline-column.other-day { display: none; }
   .timeline-column.selected-day { border-inline-end: 0; }
-  .move-block { width: 24px; }
   .block-label { padding-right: 24px; }
   .routine-toolbar h2 { font-size: 14px; }
 }

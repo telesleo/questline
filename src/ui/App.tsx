@@ -22,18 +22,9 @@ const pages = [
 ] as const
 type Page = typeof pages[number]['id']
 
-// Preserve links created with earlier navigation names.
-const legacyPages = new Map<string, Page>([
-  ['objectives', 'goals'],
-  ['perfil', 'profile'],
-  ['objetivos', 'goals'],
-  ['rotina', 'routine'],
-  ['metas', 'goals'],
-])
-
 function currentPage(): Page {
   const hash = window.location.hash.slice(1)
-  return pages.find(page => page.id === hash)?.id ?? legacyPages.get(hash) ?? 'home'
+  return pages.find(page => page.id === hash)?.id ?? 'home'
 }
 
 export function App({ planner, onInteract }: { planner: Planner; onInteract: () => void }) {

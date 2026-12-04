@@ -131,8 +131,6 @@ export function TaskEditor({ task, initialGoal, goals, planner, onClose }: {
     end: ending === 'date' ? end : undefined, count: ending === 'count' ? count : undefined,
   } : undefined
   const valid = (!hasStart || canRepeat) && (!recurrence || isRecurrence(recurrence))
-  const previousRule = task?.recurrence
-  const replacingRule = previousRule && (previousRule.activeDays || previousRule.stages)
   const preview = recurrence && valid ? recurrenceDates(recurrence, '9999-12-31', 5) : []
 
   const action = useAction()
@@ -168,7 +166,6 @@ export function TaskEditor({ task, initialGoal, goals, planner, onClose }: {
             {ending === 'count' && <label>Number of occurrences<input type="number" required min={1} max={10000} value={count || ''} onChange={event => setCount(Number(event.target.value))} /></label>}
           </div>
         </details>
-        {replacingRule && <p className="recurrence-preview">Saving replaces the activity and rest cycle with the selected interval. Previous completions are preserved.</p>}
         {!valid && <p className="error">Check the interval, selected days, and end condition.</p>}
         {preview.length > 0 && <p className="recurrence-preview">Upcoming dates · {preview.map(formatDate).join(' · ')}</p>}
         {unit === 'month' && <p className="recurrence-preview">Shorter months use the last available day.</p>}

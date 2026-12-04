@@ -9,13 +9,24 @@ export function shiftRoutineTime(block: Pick<RoutineBlock, 'start' | 'end'>, hou
   return { start, end: start + duration }
 }
 
-export function replaceRoutineConflicts(blocks: RoutineBlock[], replacements: RoutineBlock[]) {
+export function getRoutineSeries(blocks: RoutineBlock[], selected: RoutineBlock) {
+  if (!selected.weekly) return []
+  const seriesId = selected.seriesId ?? selected.id
+  return blocks.filter(block => block.weekly && (block.seriesId ?? block.id) === seriesId)
+    .sort((a, b) => a.date.localeCompare(b.date))
+}
+
+export function routineRepeatDates(start: string, weekdays: number[]) {
+  const startDay = parseDate(start).getDay()
+  return weekdays.map(day => addDays(start, (day - startDay + 7) % 7)).sort()
+}
+
+export function replaceRoutineConflicts(blocks: RoutineBlock[], replacements: RoutineBlock[], linkedIds = new Set<string>()) {
   let result = blocks
   for (const replacement of replacements) {
     if (!result.some(block => block.id === replacement.id)) continue
-    const replacedRanges = new Map<string, { start: string; end: string }>()
     result = result.flatMap(block => {
-      if (block.id === replacement.id
+      if (block.id === replacement.id || linkedIds.has(block.id)
         || block.end <= replacement.start || block.start >= replacement.end) return [block]
       const weekday = parseDate(replacement.date).getDay()
       if (parseDate(block.date).getDay() !== weekday) return [block]
@@ -31,19 +42,12 @@ export function replaceRoutineConflicts(blocks: RoutineBlock[], replacements: Ro
       const start = block.date > replacement.date ? block.date : replacement.date
       const end = [block.endDate ?? '9999-12-31', replacement.endDate ?? '9999-12-31'].sort()[0]
       if (start > end) return [block]
-      replacedRanges.set(block.id, { start, end })
       if (!replacement.endDate) return block.date < start ? [{ ...block, endDate: addDays(start, -1) }] : []
       const exceptions = new Set(block.exceptions)
       for (let date = start; date.length === 10 && date <= end; date = addDays(date, 7)) {
         if (!replacement.exceptions?.includes(date)) exceptions.add(date)
       }
       return [{ ...block, exceptions: [...exceptions].sort() }]
-    })
-    result = result.filter(block => {
-      if (block.id === replacement.id) return true
-      const range = block.sourceId && replacedRanges.get(block.sourceId)
-      const date = block.originalDate ?? block.date
-      return !range || date < range.start || date > range.end || replacement.exceptions?.includes(date)
     })
   }
   return result

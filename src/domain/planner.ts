@@ -1,6 +1,5 @@
 import { recurrenceDates, type Recurrence } from './recurrence'
 import { plannerConfig, routineColors } from '../config/planner'
-import { getChallengeProgress, type Challenge } from './challenge'
 import { getHabitProgress, type Habit } from './habits'
 import { addDays, localDate, parseDate } from './dates'
 export { addDays, localDate, parseDate } from './dates'
@@ -31,8 +30,6 @@ export type RoutineBlock = {
   color: keyof typeof routineColors
   exceptions?: string[]
   endDate?: string
-  sourceId?: string
-  originalDate?: string
   seriesId?: string
 }
 export type PlannerData = {
@@ -40,7 +37,6 @@ export type PlannerData = {
   tasks: Task[]
   goals: Goal[]
   blocks: RoutineBlock[]
-  challenges?: Challenge[]
   habits?: Habit[]
 }
 
@@ -105,16 +101,12 @@ export function getProgress(data: PlannerData, today = localDate()) {
     const progress = getGoalProgress(goal, data.tasks)
     return progress.achieved ? [{ id: goal.id, title: goal.title, bonusXp: progress.bonusXp, completedAt: progress.completedAt! }] : []
   })
-  const challengeProgress = (data.challenges ?? []).map(challenge => ({
-    ...getChallengeProgress(challenge, today), id: challenge.id, title: challenge.title, rewardXp: challenge.rewardXp,
-  }))
-  const completedChallenges = challengeProgress.filter(challenge => challenge.achieved)
   const habitPenalty = (data.habits ?? []).flatMap(habit => habit.setbacks)
     .reduce((total, entry) => total + entry.xp, 0)
   const habitXp = (data.habits ?? []).reduce((total, habit) =>
     total + getHabitProgress(habit, today).daysWithout * plannerConfig.habitDayXp, 0)
   const xp = Math.max(0, taskXp + completedGoals.reduce((total, goal) => total + goal.bonusXp, 0)
-    + completedChallenges.reduce((total, challenge) => total + challenge.rewardXp, 0) + habitXp - habitPenalty)
+    + habitXp - habitPenalty)
   const levelIndex = getLevelIndex(xp)
   const level = levelIndex + 1
   const rankIndex = rankMilestones.findLastIndex(rank => rank.from <= level)
@@ -128,7 +120,6 @@ export function getProgress(data: PlannerData, today = localDate()) {
     remaining: required ? required - earned : 0,
     completed: finished.length,
     completedGoalIds: completedGoals.map(goal => goal.id),
-    completedChallengeIds: completedChallenges.map(challenge => challenge.id),
     achievements: [
       ...completedGoals.map(goal => ({
         id: goal.id, title: goal.title, date: goal.completedAt, type: 'project' as const,

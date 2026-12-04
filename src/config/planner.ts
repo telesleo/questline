@@ -16,7 +16,6 @@ export const plannerConfig = {
   goalCompletionXp: 100,
   habitDayXp: 2,
   habitSetbackXp: 5,
-  challenge: { defaultHp: 30, completionXp: 300, maxHp: 365, historyDays: 42 },
   xpSound: {
     enabled: true,
     volume: 0.065,

@@ -15,7 +15,7 @@ Open the address shown by Vite. Use the same address and browser profile to acce
 
 `npm run build` checks TypeScript types and creates the static production build in `dist/`.
 
-`npm test` verifies task completion, undo, XP rewards, recurrence, and backup compatibility.
+`npm test` verifies task completion, undo, XP rewards, recurrence, and backup restore.
 
 ## Android APK
 
@@ -27,8 +27,6 @@ The Android app runs offline and keeps its own planner data. Use **Settings → 
 
 In **Settings → Backup**, use **Export backup** to download a JSON file containing the planner data. **Restore backup** validates the file and replaces this browser's data after confirmation.
 
-Saved quantity tasks, including those in older backups, now use a single completion checkbox per task or recurring occurrence. Recorded completions and their XP are preserved. Partial counts are discarded.
-
 ## Customize
 
 - [Planner settings](src/config/planner.ts) define XP by difficulty, the project completion bonus, XP sounds, the level curve, and ranks. Changes to XP values affect future completions. Saved completions retain the XP already earned.
@@ -36,7 +34,7 @@ Saved quantity tasks, including those in older backups, now use a single complet
 
 ## Architecture
 
-- `domain` calculates progression, project completion, legacy challenge HP, and routine occurrences.
+- `domain` calculates progression, project completion, and routine occurrences.
 - `application` implements planner actions and defines the persistence contract.
 - `infrastructure` implements the contract with Dexie. Writes are transactional.
 - `ui` receives injected actions and renders Home, Profile, Goals, Routine, Habits, and Settings. `main.tsx` connects the layers.
@@ -45,13 +43,9 @@ Saved quantity tasks, including those in older backups, now use a single complet
 
 In Goals and Home, **Today’s tasks** shows today’s recurring occurrences, one-time tasks dated today, and tasks completed today. **Pending tasks** separately shows unfinished one-time tasks with an earlier start date or no date. Future tasks remain in **All tasks**. **All tasks** lets you edit any task across projects and standalone tasks. The task form defaults the start date to today. Turn off **Set a start date** to leave a task undated. Projects group tasks and award their completion bonus when they contain at least one task and all linked tasks are complete. Each project has an expandable task list. Deleting a project deletes its tasks and their history, removing their XP and the project bonus. Unchecking or deleting a task removes XP from that completion. Achievements displays trophies from completed projects.
 
-Projects use the persisted `goals` and `goalId` fields to preserve existing data and backup compatibility.
+In Routine, create or edit blocks in 30-minute steps. Turn on **Repeat every week** and select the weekdays you want. Editing or deleting any occurrence updates the whole series. Mouse and pen support dragging and resizing. On touch screens, swipe to scroll and tap a block to edit it. Use **Clear row**, or select an hour label, to remove every block overlapping that hour from a chosen date onward across all days, including future repeats. New blocks and schedule changes replace overlapping activities on the affected dates.
 
-In Routine, create, drag, and resize blocks in 30-minute steps. Dragging modifies the selected occurrence. Choose weekly repetition only when creating a block. Editing or deleting a block affects that occurrence. Use Clear row, or select an hour label, to remove every block overlapping that hour from a chosen date onward across all days, including future repeats. The confirmation shows the hour and start date. New or edited blocks replace overlapping activities on the affected dates. A new weekly repetition replaces future overlaps from its start date. Task recurrence and routine copies share the day picker in [FormControls](src/ui/FormControls.tsx). It supports optional dates. Weekly repetition uses an accessible switch.
-
-Legacy challenge data remains compatible with backups and historical XP calculations.
-
-The interface, built-in labels, messages, and documentation use English. Full dates display as `DD/MM/YYYY`. Numbers use `en-US` formatting. Navigation uses `#home`, `#profile`, `#goals`, `#routine`, `#habits`, and `#settings`. Older navigation links remain supported through explicit compatibility aliases. User-authored content and persisted data are preserved.
+The interface, built-in labels, messages, and documentation use English. Full dates display as `DD/MM/YYYY`. Numbers use `en-US` formatting. Navigation uses `#home`, `#profile`, `#goals`, `#routine`, `#habits`, and `#settings`.
 
 ## Recurring tasks
 
@@ -59,8 +53,8 @@ In the task form, a valid start date unlocks **Repeat**. Enable it to set an int
 
 In Goals, use a task's frequency map to correct earlier completions. Each occurrence awards XP once and can be unchecked. The frequency map distinguishes completed occurrences, missed occurrences, future dates, and unscheduled days. Unscheduled days are excluded from pending tasks and the expected occurrence count.
 
-Legacy rules remain readable in stored data and backups. Editing and saving a task with an old activity and rest cycle replaces that cycle with the selected interval. Daily, weekly, and monthly rules retain their settings when edited. The form explains the conversion and preserves previous completions. Recurring tasks without an end condition keep their project in progress.
+Recurring tasks without an end condition keep their project in progress.
 
 ## Habits
 
-Create a habit to maintain, such as reading daily or staying smoke-free, and choose when tracking started. Each finished day without a recorded setback adds to the accumulated total and earns 2 XP automatically. A setback day earns no daily XP. Register a setback for today or an earlier tracked date. Each habit has at most one setback per day, with a 5 XP deduction stored with that entry. Overall XP has a minimum of zero. Undo corrects an accidental entry and removes its deduction. Deleting a habit removes its history, earned XP, and deductions. Habits and setbacks are included in Settings backups, and older backups remain supported.
+Create a habit to maintain, such as reading daily or staying smoke-free, and choose when tracking started. Each finished day without a recorded setback adds to the accumulated total and earns 2 XP automatically. A setback day earns no daily XP. Register a setback for today or an earlier tracked date. Each habit has at most one setback per day, with a 5 XP deduction stored with that entry. Overall XP has a minimum of zero. Undo corrects an accidental entry and removes its deduction. Deleting a habit removes its history, earned XP, and deductions. Habits and setbacks are included in Settings backups.

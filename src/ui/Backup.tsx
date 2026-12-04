@@ -94,7 +94,7 @@ function RestoreDialog({ planner, onClose, onRestored }: {
       }
       restoring.submit(event, async () => planner.restoreBackup(await file.text()), onRestored)
     }}>
-      <p>The backup will replace all data in this app, including your profile, tasks, projects, habits, challenges, routine, and progress.</p>
+      <p>The backup will replace all data in this app, including your profile, tasks, projects, habits, routine, and progress.</p>
       <label>Backup file<input type="file" accept=".json,application/json" required disabled={restoring.pending}
         onChange={event => setFile(event.currentTarget.files?.[0])} /></label>
       {restoring.error && <p className="error" role="alert">{restoring.error}</p>}
